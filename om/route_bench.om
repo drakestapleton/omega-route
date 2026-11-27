@@ -1,0 +1,224 @@
+note SPDX-License-Identifier: Apache-2.0
+note om/route_bench.om: Head-to-head benchmark entry for omega-route (Market #10)
+note Workload 1: 10,000 full multi-hub Dijkstra route optimizations (512 hubs, 4096 lanes)
+note             + Tropical (min,+) 32x32 Tier-1 gateway APSP matrix squaring
+note Workload 2: 10,000 incremental edge-delay re-routes (1-5% corridor congestion)
+note             vs 10,000 full-rebuild Dijkstra re-routes on identical delayed graphs
+note Workload 3: 100,000 conservation-checked multi-warehouse inventory shipments
+note             + 3-of-4 BFT multi-carrier customs clearance
+note             + FIPS 180-4 SHA-256 Bill-of-Lading provenance chain
+
+text lbl_hdr "ENGINE=omega_om2\n"
+text lbl_w1 "FULL_ROUTES_10K_NS="
+text lbl_w1_chk "FULL_ROUTES_DIST_CHK="
+text lbl_trop_ns "TROPICAL_32X32_NS="
+text lbl_trop_chk "TROPICAL_32X32_CHK="
+text lbl_inc_ns "INC_REROUTES_10K_NS="
+text lbl_inc_chk "INC_REROUTES_DIST_CHK="
+text lbl_inc_aff "INC_AFFECTED_HUBS_TOTAL="
+text lbl_inc_full_ns "FULL_REROUTES_10K_NS="
+text lbl_inc_full_chk "FULL_REROUTES_DIST_CHK="
+text lbl_ship_ns "SHIPMENTS_100K_NS="
+text lbl_inv_chk "INVENTORY_CHK="
+text lbl_conserv "CONSERVATION_OK="
+text lbl_c4 "CUSTOMS_CLEAR_4_4="
+text lbl_c3 "CUSTOMS_CLEAR_3_4="
+text lbl_ch "CUSTOMS_HOLD_2_4="
+text lbl_q0 "QUARANTINE_COUNTS="
+text lbl_bol "BOL_SHA256_ROOT="
+
+fn rt_print_kv lbl view uchar * val ulong to void
+k = write 1 lbl 0 len lbl
+if lt k 0
+exit 2
+end
+rt_put_u64 val
+rt_put_nl
+end
+
+fn rt_dist_sum to ulong
+s = ulong 0
+for v ulong 512
+s = add s get rt_dist v
+end
+ret s
+end
+
+fn rt_gen_delay_batch k ulong to void
+for i ulong k bound 512
+r1 = rt_rng_next
+r2 = rt_rng_next
+put rt_delay_eids i uint rem r1 4096
+put rt_delay_mins i add ulong 60 rem r2 300
+end
+end
+
+fn rt_apply_delay_only k ulong to void
+for i ulong k bound 512
+e = ulong get rt_delay_eids i
+dm = get rt_delay_mins i
+put rt_etime e add get rt_etime e dm
+put rt_ew e add get rt_ew e mul dm RT_ALPHA_TIME
+end
+end
+
+fn rt_run_w1_routes to ulong
+chk = ulong 0
+for q ulong 10000
+src = rem q 512
+rt_dijkstra_full src
+if lt q 512
+rt_cache_apsp_row src
+end
+chk = add chk rt_dist_sum
+end
+ret chk
+end
+
+fn rt_run_w2_inc to ulong
+note 500 baseline hubs x 20 sequential 1-5% delay waves = 10,000 incremental re-routes
+rt_rng_seed ulong 0x44454c415953434d
+t_acc = ulong 0
+d_chk = ulong 0
+a_tot = ulong 0
+for h ulong 500
+rt_restore_base_weights
+src = rem h 512
+rt_dijkstra_full src
+rt_spt_build
+for w ulong 20
+pct = add rem w 5 1
+k = mul pct 41
+rt_gen_delay_batch k
+t0 = monons
+aff = rt_inc_reroute k
+t1 = monons
+t_acc = add t_acc ulong sub t1 t0
+a_tot = add a_tot aff
+d_chk = add d_chk rt_dist_sum
+end
+end
+put rt_rng 1 t_acc
+put rt_rng 2 a_tot
+ret d_chk
+end
+
+fn rt_run_w2_full to ulong
+note Exact same 500 hubs x 20 waves = 10,000 delayed graphs solved from scratch by full Dijkstra
+rt_rng_seed ulong 0x44454c415953434d
+t_acc = ulong 0
+d_chk = ulong 0
+for h ulong 500
+rt_restore_base_weights
+src = rem h 512
+for w ulong 20
+pct = add rem w 5 1
+k = mul pct 41
+rt_gen_delay_batch k
+t0 = monons
+rt_apply_delay_only k
+rt_dijkstra_full src
+t1 = monons
+t_acc = add t_acc ulong sub t1 t0
+d_chk = add d_chk rt_dist_sum
+end
+end
+put rt_rng 3 t_acc
+ret d_chk
+end
+
+fn rt_run_w3_shipments to ulong
+rt_inv_reset
+rt_rng_seed ulong 0x424f4c434841494e
+for s ulong 100000
+src = rem rt_rng_next 512
+dst = rem rt_rng_next 512
+if eq dst src
+dst = rem add src 1 512
+end
+units = add ulong 10 rem rt_rng_next 490
+r4 = rt_rng_next
+md = rem r4 100
+fm = ulong 0
+if ge md 98
+fm = ulong 5
+else
+if ge md 90
+fm = add rem r4 4 1
+end
+end
+if ne rt_ship_exec add s 1 src dst units fm RT_OK
+exit 11
+end
+end
+ichk = ulong 0
+for h ulong 512
+ichk = add ichk mul add h 1 get rt_wh h
+end
+ret ichk
+end
+
+fn main to int
+rt_build_graph
+k = write 1 lbl_hdr 0 len lbl_hdr
+if lt k 0
+exit 2
+end
+note Workload 1: 10,000 full multi-hub Dijkstra route optimizations
+t0 = monons
+w1_chk = rt_run_w1_routes
+t1 = monons
+rt_print_kv lbl_w1 ulong sub t1 t0
+rt_print_kv lbl_w1_chk w1_chk
+note Tropical (min,+) 32x32 Tier-1 Gateway APSP (100 iterations for clean timing)
+t2 = monons
+tchk = ulong 0
+for rep ulong 100
+tchk = rt_trop_apsp32
+end
+t3 = monons
+rt_print_kv lbl_trop_ns div ulong sub t3 t2 100
+rt_print_kv lbl_trop_chk tchk
+note Workload 2: 10,000 incremental edge-delay re-routes vs 10,000 full rebuilds
+inc_chk = rt_run_w2_inc
+full_chk = rt_run_w2_full
+rt_restore_base_weights
+rt_print_kv lbl_inc_ns get rt_rng 1
+rt_print_kv lbl_inc_chk inc_chk
+rt_print_kv lbl_inc_aff get rt_rng 2
+rt_print_kv lbl_inc_full_ns get rt_rng 3
+rt_print_kv lbl_inc_full_chk full_chk
+if ne inc_chk full_chk
+exit 12
+end
+note Workload 3: 100,000 conservation-checked inventory + BFT customs + SHA-256 BoL chain
+t4 = monons
+inv_chk = rt_run_w3_shipments
+t5 = monons
+rt_print_kv lbl_ship_ns ulong sub t5 t4
+rt_print_kv lbl_inv_chk inv_chk
+cok = ulong 0
+if rt_check_conservation
+cok = 1
+end
+rt_print_kv lbl_conserv cok
+if eq cok 0
+exit 13
+end
+rt_print_kv lbl_c4 get rt_inv_meta 4
+rt_print_kv lbl_c3 get rt_inv_meta 5
+rt_print_kv lbl_ch get rt_inv_meta 6
+k = write 1 lbl_q0 0 len lbl_q0
+rt_put_u64 get rt_quar_cnt 0
+rt_put_sp
+rt_put_u64 get rt_quar_cnt 1
+rt_put_sp
+rt_put_u64 get rt_quar_cnt 2
+rt_put_sp
+rt_put_u64 get rt_quar_cnt 3
+rt_put_nl
+k = write 1 lbl_bol 0 len lbl_bol
+rt_put_hex_tip
+rt_put_nl
+ret 0
+end

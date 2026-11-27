@@ -1,0 +1,317 @@
+{
+  "project": "omega-route",
+  "market": "Market #10: Global Logistics, Supply-Chain Routing & Counterfeit-Proof Customs Provenance",
+  "measurement_label": "MEASURED_DGX_SPARK_GRACE_A64",
+  "hardware": {
+    "host": "DGX Spark Grace AArch64",
+    "cpu_pin": "taskset -c 19 (Cortex-X925 @ 3.9 GHz)",
+    "uname": "Linux spark-b87b 7.0.0-1019-nvidia #19~24.04.2-Ubuntu SMP PREEMPT_DYNAMIC Sun Sep  6 18:35:11 UTC 2 aarch64 aarch64 aarch64 GNU/Linux",
+    "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "python": "Python 3.12.3"
+  },
+  "compiler_pins": {
+    "omc_sha256": "28fca13d44054e26f78c33d1753fd5c005d08e9144d95985c90bd75b60885072",
+    "sha256_om_sha256": "d1493267d0c2e5f574c0a5634e81e122b17322ac05f67b3b3a8034bc39097c5e",
+    "om2_bench_sha256": "a328568d20420bda5e72a25f3ea7d474e72450944778f4617e91fb2123e65ab2",
+    "om2_gate_sha256": "f4761fb216ab05d38941daf8dbecf40f1bd1a5093c385b8980a235771633b303",
+    "c_dyn_sha256": "600e25c7adc96f0b87b96a6ada7058541ebb75ddb768f0757c8571c267f6645c"
+  },
+  "binary_sizes_bytes": {
+    "om2_bench_static_elf": 30828,
+    "om2_bench_kb": 30.11,
+    "om2_gate_static_elf": 32140,
+    "om2_gate_kb": 31.39,
+    "c_dynamic_elf": 72312,
+    "c_dynamic_kb": 70.62,
+    "c_dynamic_stripped_elf": 67496,
+    "c_dynamic_stripped_kb": 65.91,
+    "c_static_elf": 707208,
+    "c_static_kb": 690.63,
+    "c_static_stripped_elf": 603200,
+    "c_static_stripped_kb": 589.06,
+    "python_script_bytes": 12914
+  },
+  "workload": {
+    "hubs": 512,
+    "directed_lanes": 4096,
+    "tier1_gateways": 32,
+    "full_route_optimizations": 10000,
+    "incremental_delay_reroutes": 10000,
+    "delay_corridor_pct_range": "1-5% (41..205 lanes per wave across 500 hubs x 20 waves)",
+    "avg_affected_hubs_per_reroute": 51.72,
+    "affected_hub_fraction_pct": 10.1,
+    "shipments": 100000,
+    "bol_frame_bytes": 80,
+    "bft_quorum": "N=3f+1=4 (3-of-4 BFT customs clearance)",
+    "paired_interleaved_trials": 5
+  },
+  "gate_verification": {
+    "verdict": "PASS",
+    "gates_output": [
+      "PASS G1_SHA256_KAT_AND_OM2_PARITY",
+      "PASS G2_TROPICAL_MINPLUS_VS_DIJKSTRA_512_AND_32",
+      "PASS G3_INCREMENTAL_DELAY_REROUTE_1_2_5_PCT_AND_CHAINED",
+      "PASS G4_INVENTORY_CONSERVATION_INVARIANT",
+      "PASS G5_REFUSED_NEGATIVE_STOCK_AND_ZERO_QTY",
+      "PASS G6_REFUSED_DOUBLE_SPEND_CONTAINER_ID",
+      "PASS G7_DETECTED_1BYTE_COUNTERFEIT_BOL_TAMPER",
+      "PASS G8_BFT_CUSTOMS_4_4_CLEAR_3_4_QUARANTINE_2_4_HOLD",
+      "GATE PASS gates=8 pass=8 fail=0"
+    ],
+    "mutant_negative_control": "MUTANT_CONTROL_PASS exit=11 output=GATE FAIL code=11"
+  },
+  "bit_exact_parity": {
+    "all_15_runs_exact_match": true,
+    "values": {
+      "FULL_ROUTES_DIST_CHK": "214541905455",
+      "TROPICAL_32X32_CHK": "33604415",
+      "INC_REROUTES_DIST_CHK": "224194853571",
+      "INC_AFFECTED_HUBS_TOTAL": "517193",
+      "FULL_REROUTES_DIST_CHK": "224194853571",
+      "INVENTORY_CHK": "131210626773",
+      "CONSERVATION_OK": "1",
+      "CUSTOMS_CLEAR_4_4": "90137",
+      "CUSTOMS_CLEAR_3_4": "7921",
+      "CUSTOMS_HOLD_2_4": "1942",
+      "QUARANTINE_COUNTS": "2009 1988 1943 1981",
+      "BOL_SHA256_ROOT": "8a60fdb086b898213bbd763e17652005afa424b55b78c0c2cb8e69bc683217ae"
+    }
+  },
+  "timings_ns": {
+    "om2": {
+      "FULL_ROUTES_10K_NS": {
+        "trials_ns": [
+          271142083,
+          271894702,
+          271463553,
+          271345478,
+          272201250
+        ],
+        "median_ns": 271463553,
+        "min_ns": 271142083,
+        "max_ns": 272201250
+      },
+      "TROPICAL_32X32_NS": {
+        "trials_ns": [
+          198253,
+          197584,
+          197628,
+          197513,
+          196575
+        ],
+        "median_ns": 197584,
+        "min_ns": 196575,
+        "max_ns": 198253
+      },
+      "INC_REROUTES_10K_NS": {
+        "trials_ns": [
+          60530910,
+          60819023,
+          60667133,
+          60917126,
+          60778424
+        ],
+        "median_ns": 60778424,
+        "min_ns": 60530910,
+        "max_ns": 60917126
+      },
+      "FULL_REROUTES_10K_NS": {
+        "trials_ns": [
+          254026262,
+          254945684,
+          254724623,
+          254680591,
+          254700695
+        ],
+        "median_ns": 254700695,
+        "min_ns": 254026262,
+        "max_ns": 254945684
+      },
+      "SHIPMENTS_100K_NS": {
+        "trials_ns": [
+          76128286,
+          76835124,
+          76574213,
+          75188076,
+          76748937
+        ],
+        "median_ns": 76574213,
+        "min_ns": 75188076,
+        "max_ns": 76835124
+      }
+    },
+    "c": {
+      "FULL_ROUTES_10K_NS": {
+        "trials_ns": [
+          154046585,
+          154223917,
+          154016063,
+          154100004,
+          154414537
+        ],
+        "median_ns": 154100004,
+        "min_ns": 154016063,
+        "max_ns": 154414537
+      },
+      "TROPICAL_32X32_NS": {
+        "trials_ns": [
+          120077,
+          119628,
+          120553,
+          120357,
+          119007
+        ],
+        "median_ns": 120077,
+        "min_ns": 119007,
+        "max_ns": 120553
+      },
+      "INC_REROUTES_10K_NS": {
+        "trials_ns": [
+          40201663,
+          40245405,
+          40183212,
+          40171032,
+          40186259
+        ],
+        "median_ns": 40186259,
+        "min_ns": 40171032,
+        "max_ns": 40245405
+      },
+      "FULL_REROUTES_10K_NS": {
+        "trials_ns": [
+          141941380,
+          142363501,
+          142088844,
+          142273257,
+          142266832
+        ],
+        "median_ns": 142266832,
+        "min_ns": 141941380,
+        "max_ns": 142363501
+      },
+      "SHIPMENTS_100K_NS": {
+        "trials_ns": [
+          72673476,
+          72403764,
+          72597000,
+          72088197,
+          73069806
+        ],
+        "median_ns": 72597000,
+        "min_ns": 72088197,
+        "max_ns": 73069806
+      }
+    },
+    "py": {
+      "FULL_ROUTES_10K_NS": {
+        "trials_ns": [
+          3268748946,
+          3294968907,
+          3281322799,
+          3282611647,
+          3293303252
+        ],
+        "median_ns": 3282611647,
+        "min_ns": 3268748946,
+        "max_ns": 3294968907
+      },
+      "TROPICAL_32X32_NS": {
+        "trials_ns": [
+          5263654,
+          5264483,
+          5315271,
+          5266195,
+          5258237
+        ],
+        "median_ns": 5264483,
+        "min_ns": 5258237,
+        "max_ns": 5315271
+      },
+      "INC_REROUTES_10K_NS": {
+        "trials_ns": [
+          782109449,
+          796833803,
+          784234596,
+          794477358,
+          793531237
+        ],
+        "median_ns": 793531237,
+        "min_ns": 782109449,
+        "max_ns": 796833803
+      },
+      "FULL_REROUTES_10K_NS": {
+        "trials_ns": [
+          3333090658,
+          3365714995,
+          3360046944,
+          3361895713,
+          3350437021
+        ],
+        "median_ns": 3360046944,
+        "min_ns": 3333090658,
+        "max_ns": 3365714995
+      },
+      "SHIPMENTS_100K_NS": {
+        "trials_ns": [
+          286663515,
+          287473063,
+          285015051,
+          286903487,
+          285641371
+        ],
+        "median_ns": 286663515,
+        "min_ns": 285015051,
+        "max_ns": 287473063
+      }
+    }
+  },
+  "derived_metrics": {
+    "omega_om2": {
+      "full_routes_per_sec": 36837.36,
+      "full_us_per_route": 27.146,
+      "tropical_32x32_us": 197.584,
+      "inc_reroutes_per_sec": 164532.07,
+      "inc_us_per_reroute": 6.078,
+      "full_reroutes_per_sec": 39261.77,
+      "full_us_per_reroute": 25.47,
+      "inc_vs_full_speedup": 4.191,
+      "shipments_per_sec": 1305922.66,
+      "us_per_shipment": 0.7657
+    },
+    "c_gcc_o3": {
+      "full_routes_per_sec": 64892.92,
+      "full_us_per_route": 15.41,
+      "tropical_32x32_us": 120.077,
+      "inc_reroutes_per_sec": 248841.28,
+      "inc_us_per_reroute": 4.019,
+      "full_reroutes_per_sec": 70290.45,
+      "full_us_per_reroute": 14.227,
+      "inc_vs_full_speedup": 3.54,
+      "shipments_per_sec": 1377467.39,
+      "us_per_shipment": 0.726
+    },
+    "python3_heapq": {
+      "full_routes_per_sec": 3046.35,
+      "full_us_per_route": 328.261,
+      "tropical_32x32_us": 5264.483,
+      "inc_reroutes_per_sec": 12601.9,
+      "inc_us_per_reroute": 79.353,
+      "full_reroutes_per_sec": 2976.15,
+      "full_us_per_reroute": 336.005,
+      "inc_vs_full_speedup": 4.234,
+      "shipments_per_sec": 348841.04,
+      "us_per_shipment": 2.8666
+    }
+  },
+  "head_to_head_ratios": {
+    "om2_vs_python_full_routes": 12.09,
+    "om2_vs_python_tropical_32x32": 26.64,
+    "om2_vs_python_inc_reroutes": 13.06,
+    "om2_vs_python_shipments": 3.74,
+    "om2_inc_vs_c_full_reroutes": 2.34,
+    "c_vs_om2_full_routes": 1.76,
+    "c_vs_om2_tropical_32x32": 1.65,
+    "c_vs_om2_inc_reroutes": 1.51,
+    "c_vs_om2_shipments": 1.05
+  }
+}

@@ -1,0 +1,9 @@
+out/
+*.tmp
+build_*.om
+omega-route-bench
+omega-route-gate
+route_ref_c*
+__pycache__/
+*.pyc
+.DS_Store

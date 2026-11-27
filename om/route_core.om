@@ -1,0 +1,971 @@
+note SPDX-License-Identifier: Apache-2.0
+note om/route_core.om: Pure seeded OM-2 core engine for omega-route (Market #10)
+note Exact Integer Tropical (min,+) + Binary-Heap Dijkstra + Incremental Delay Re-Routing
+note + Conservation-Checked Multi-Warehouse Inventory + FIPS 180-4 SHA-256 BoL Chain
+note + 3-of-4 BFT Multi-Carrier Customs Clearance Quorum (N = 3f + 1 = 4).
+note Composed after om2 header + pinned seed/ng/sha256.om (prefix sh_ reserved for sha256.om).
+
+const RT_HUBS ulong 512
+const RT_EDGES ulong 4096
+const RT_DEG ulong 8
+const RT_TIER1 ulong 32
+const RT_INF ulong 4611686018427387903
+const RT_NONE uint 4294967295
+const RT_ALPHA_COST ulong 1
+const RT_ALPHA_TIME ulong 10
+const RT_ALPHA_CARB ulong 5
+const RT_MAX_CID ulong 131072
+const RT_INIT_STOCK ulong 1000000
+
+const RT_OK uint 0
+const RT_ERR_DUP_CID uint 1
+const RT_ERR_ZERO_UNITS uint 2
+const RT_ERR_LOW_STOCK uint 3
+const RT_ERR_BAD_HUB uint 4
+const RT_ERR_CONSERV uint 5
+const RT_ERR_TAMPER uint 6
+
+const RT_CUST_CLEAR4 uint 0
+const RT_CUST_CLEAR3 uint 1
+const RT_CUST_HOLD uint 2
+
+note PRNG state (index 0) and counters
+global rt_rng ulong 4
+
+note Graph CSR + attributes (512 hubs, 4096 directed lanes)
+global rt_head uint 513
+global rt_edst uint 4096
+global rt_ecost ulong 4096
+global rt_etime ulong 4096
+global rt_ecarb ulong 4096
+global rt_ew ulong 4096
+global rt_base_etime ulong 4096
+global rt_base_ew ulong 4096
+
+note Reverse CSR for O(|A|) boundary seeding in incremental delay re-routing
+global rt_rhead uint 513
+global rt_rsrc uint 4096
+global rt_reid uint 4096
+global rt_rcnt uint 512
+
+note Dijkstra SPT & in-place binary min-heap (zero dynamic allocation)
+global rt_dist ulong 512
+global rt_ptm ulong 512
+global rt_phub uint 512
+global rt_peid uint 512
+global rt_hp_key ulong 512
+global rt_hp_pos uint 512
+global rt_hp_sz ulong 2
+
+note Doubly-linked SPT children + incremental affected-subtree buffers
+global rt_spt_head uint 512
+global rt_spt_prev uint 512
+global rt_spt_next uint 512
+global rt_aff_mark uchar 512
+global rt_aff_list uint 512
+global rt_delay_eids uint 512
+global rt_delay_mins ulong 512
+
+note Tropical (min,+) buffers: 32x32 Tier-1 APSP + 512-hub sparse verifier
+global rt_trop_a ulong 1024
+global rt_trop_b ulong 1024
+global rt_trop_d ulong 512
+
+note 512x512 exact APSP cache populated by router and bound into BoL provenance
+global rt_apsp_w ulong 262144
+global rt_apsp_t uint 262144
+
+note Multi-warehouse conservation-checked inventory + container double-spend guard
+global rt_wh ulong 512
+global rt_inv_meta ulong 8
+note rt_inv_meta: [0]=total_manufactured [1]=in_transit [2]=customs_held [3]=bol_seq
+note              [4]=clear4_cnt [5]=clear3_cnt [6]=hold_cnt [7]=refused_cnt
+global rt_cid_st uchar 131072
+global rt_quar_cnt ulong 4
+
+note Bill-of-Lading SHA-256 chain state + 80-byte canonical frame + BFT 4x4 votes
+global rt_bol_tip uchar 32
+global rt_bol_buf uchar 80
+global rt_bft_v ulong 16
+global rt_bft_res uint 4
+note rt_bft_res: [0]=decision (0=clear4,1=clear3,2=hold) [1]=quar_mask [2]=win_idx [3]=max_agree
+
+note Output formatting buffer
+global rt_obuf uchar 128
+
+note --- SplitMix64 deterministic PRNG ---
+fn rt_rng_seed s ulong to void
+put rt_rng 0 s
+end
+
+fn rt_rng_next to ulong
+s = add get rt_rng 0 ulong 0x9e3779b97f4a7c15
+put rt_rng 0 s
+z = xor s shr s 30
+z = mul z ulong 0xbf58476d1ce4e5b9
+z = xor z shr z 27
+z = mul z ulong 0x94d049bb133111eb
+ret xor z shr z 31
+end
+
+note --- Little-endian byte packing into rt_bol_buf ---
+fn rt_put_u32le pos ulong v uint to void
+put rt_bol_buf pos uchar and v 255
+put rt_bol_buf add pos 1 uchar and shr v 8 255
+put rt_bol_buf add pos 2 uchar and shr v 16 255
+put rt_bol_buf add pos 3 uchar and shr v 24 255
+end
+
+fn rt_put_u64le pos ulong v ulong to void
+lo = uint and v ulong 4294967295
+hi = uint and shr v 32 ulong 4294967295
+rt_put_u32le pos lo
+rt_put_u32le add pos 4 hi
+end
+
+note --- OM-2 native rotr FIPS 180-4 SHA-256 compression using sh_k/sh_w/sh_v/sh_h ---
+note Verified bit-exact against pinned seed/ng/sha256.om sh_all in route_gate.om.
+fn rt_sha_compress to void
+for t ulong 48
+u = add t 16
+w2 = get sh_w sub u 2
+g1 = xor xor rotr w2 17 rotr w2 19 shr w2 10
+w15 = get sh_w sub u 15
+g0 = xor xor rotr w15 7 rotr w15 18 shr w15 3
+s = add g1 get sh_w sub u 7
+s = add s g0
+put sh_w u add s get sh_w sub u 16
+end
+for j ulong 8
+put sh_v j get sh_h j
+end
+for i ulong 64
+ve = get sh_v 4
+t1 = add get sh_v 7 xor xor rotr ve 6 rotr ve 11 rotr ve 25
+t1 = add t1 xor and ve get sh_v 5 and not ve get sh_v 6
+t1 = add t1 add get sh_k i get sh_w i
+va = get sh_v 0
+t2 = xor xor rotr va 2 rotr va 13 rotr va 22
+t2 = add t2 xor and va get sh_v 1 xor and va get sh_v 2 and get sh_v 1 get sh_v 2
+put sh_v 7 get sh_v 6
+put sh_v 6 get sh_v 5
+put sh_v 5 ve
+put sh_v 4 add get sh_v 3 t1
+put sh_v 3 get sh_v 2
+put sh_v 2 get sh_v 1
+put sh_v 1 va
+put sh_v 0 add t1 t2
+end
+for j ulong 8
+put sh_h j add get sh_h j get sh_v j
+end
+end
+
+note Hash exact 80-byte rt_bol_buf[0..80) via FIPS 180-4 SHA-256 into sh_dig[0..32)
+fn rt_hash_bol80 to void
+if eq get sh_st 1 0
+sh_init
+end
+for j ulong 8
+put sh_h j get sh_k add j 64
+end
+note Block 0: bytes 0..64 (16 big-endian u32 words)
+for t ulong 16
+o = mul t 4
+b0 = shl uint get rt_bol_buf o 24
+b1 = shl uint get rt_bol_buf add o 1 16
+b2 = shl uint get rt_bol_buf add o 2 8
+put sh_w t or or b0 b1 or b2 uint get rt_bol_buf add o 3
+end
+rt_sha_compress
+note Block 1: bytes 64..80 (4 words) + 0x80000000 + zeros + 64-bit bitlen (640)
+for t ulong 4
+o = add 64 mul t 4
+b0 = shl uint get rt_bol_buf o 24
+b1 = shl uint get rt_bol_buf add o 1 16
+b2 = shl uint get rt_bol_buf add o 2 8
+put sh_w t or or b0 b1 or b2 uint get rt_bol_buf add o 3
+end
+put sh_w 4 uint 0x80000000
+for t ulong 10
+put sh_w add t 5 uint 0
+end
+put sh_w 15 uint 640
+rt_sha_compress
+for j ulong 8
+v = get sh_h j
+o = mul j 4
+put sh_dig o uchar and shr v 24 255
+put sh_dig add o 1 uchar and shr v 16 255
+put sh_dig add o 2 uchar and shr v 8 255
+put sh_dig add o 3 uchar and v 255
+end
+end
+
+note --- Graph Construction: 512 hubs (32 Tier-1, 96 Tier-2, 384 Tier-3), 4096 lanes ---
+fn rt_pick_dst u ulong k ulong to ulong
+if eq k 0
+ret rem add u 1 512
+end
+if eq k 1
+if lt u 32
+ret rem add u 7 32
+end
+if lt u 128
+ret rem u 32
+end
+ret add 32 rem u 96
+end
+if eq k 2
+if lt u 32
+ret add 32 rem mul u 3 96
+end
+if lt u 128
+ret add 128 rem mul sub u 32 4 384
+end
+ret rem add u 511 512
+end
+rv = rt_rng_next
+if lt u 32
+if lt k 5
+d = rem rv 32
+if eq d u
+d = rem add u 1 32
+end
+ret d
+end
+end
+d = rem rv 512
+if eq d u
+d = rem add u 1 512
+end
+ret d
+end
+
+fn rt_gen_edge u ulong k ulong to void
+e = add mul u 8 k
+d = rt_pick_dst u k
+put rt_edst e uint d
+put rt_rcnt d add get rt_rcnt d uint 1
+cst = add ulong 500 rem rt_rng_next 9500
+tm = add ulong 30 rem rt_rng_next 1410
+crb = add ulong 20 rem rt_rng_next 980
+w = mul cst RT_ALPHA_COST
+w = add w mul tm RT_ALPHA_TIME
+w = add w mul crb RT_ALPHA_CARB
+put rt_ecost e cst
+put rt_etime e tm
+put rt_ecarb e crb
+put rt_ew e w
+put rt_base_etime e tm
+put rt_base_ew e w
+end
+
+fn rt_build_rev_csr to void
+acc = uint 0
+for h ulong 512
+put rt_rhead h acc
+acc = add acc get rt_rcnt h
+put rt_rcnt h uint 0
+end
+put rt_rhead 512 acc
+for u ulong 512
+base = mul u 8
+for k ulong 8
+e = add base k
+d = ulong get rt_edst e
+pos = ulong add get rt_rhead d get rt_rcnt d
+put rt_rsrc pos uint u
+put rt_reid pos uint e
+put rt_rcnt d add get rt_rcnt d uint 1
+end
+end
+end
+
+fn rt_build_graph to void
+rt_rng_seed ulong 0x524f55544553434d
+for h ulong 512
+put rt_rcnt h uint 0
+end
+for u ulong 512
+put rt_head u uint mul u 8
+for k ulong 8
+rt_gen_edge u k
+end
+end
+put rt_head 512 uint 4096
+rt_build_rev_csr
+end
+
+fn rt_restore_base_weights to void
+for e ulong 4096
+put rt_etime e get rt_base_etime e
+put rt_ew e get rt_base_ew e
+end
+end
+
+note --- Binary Min-Heap with O(log V) decrease-key & hole-sifting ---
+note Packs (dist << 10) | node into a single ulong key for exact lexicographic (key,node) order
+fn rt_hp_push_dec v ulong key ulong to void
+pkey = or shl key 10 v
+p = get rt_hp_pos v
+cur = ulong 0
+if eq p RT_NONE
+cur = get rt_hp_sz 0
+put rt_hp_sz 0 add cur 1
+else
+cur = ulong p
+end
+while gt cur 0 bound 16
+par = shr sub cur 1 1
+pk = get rt_hp_key par
+if lt pkey pk
+put rt_hp_key cur pk
+put rt_hp_pos and pk 1023 uint cur
+cur = par
+else
+break
+end
+end
+put rt_hp_key cur pkey
+put rt_hp_pos v uint cur
+end
+
+fn rt_hp_down lk ulong sz ulong to void
+cur = ulong 0
+while true bound 16
+lf = add shl cur 1 1
+if ge lf sz
+break
+end
+sm = lf
+sk = get rt_hp_key lf
+rg = add lf 1
+if lt rg sz
+rk = get rt_hp_key rg
+if lt rk sk
+sm = rg
+sk = rk
+end
+end
+if lt sk lk
+put rt_hp_key cur sk
+put rt_hp_pos and sk 1023 uint cur
+cur = sm
+else
+break
+end
+end
+put rt_hp_key cur lk
+put rt_hp_pos and lk 1023 uint cur
+end
+
+fn rt_hp_pop to ulong
+top = and get rt_hp_key 0 1023
+put rt_hp_pos top RT_NONE
+sz = sub get rt_hp_sz 0 1
+put rt_hp_sz 0 sz
+if gt sz 0
+rt_hp_down get rt_hp_key sz sz
+end
+ret top
+end
+
+note --- Full Binary-Heap Dijkstra over 512 hubs, 4096 lanes ---
+fn rt_dijkstra_full src ulong to void
+for i ulong 512
+put rt_dist i RT_INF
+put rt_ptm i ulong 0
+put rt_phub i RT_NONE
+put rt_peid i RT_NONE
+put rt_hp_pos i RT_NONE
+end
+put rt_hp_sz 0 ulong 0
+put rt_dist src ulong 0
+rt_hp_push_dec src ulong 0
+while gt get rt_hp_sz 0 0 bound 512
+u = rt_hp_pop
+du = get rt_dist u
+e = ulong get rt_head u
+eend = ulong get rt_head add u 1
+while lt e eend bound 16
+v = ulong get rt_edst e
+cand = add du get rt_ew e
+if lt cand get rt_dist v
+put rt_dist v cand
+put rt_ptm v add get rt_ptm u get rt_etime e
+put rt_phub v uint u
+put rt_peid v uint e
+rt_hp_push_dec v cand
+end
+e = add e 1
+end
+end
+end
+
+note Cache solved shortest-path row for src into 512x512 APSP table
+fn rt_cache_apsp_row src ulong to void
+row = mul src 512
+for v ulong 512
+idx = add row v
+put rt_apsp_w idx get rt_dist v
+put rt_apsp_t idx uint and get rt_ptm v ulong 4294967295
+end
+end
+
+note --- Doubly-linked SPT children maintenance (O(1) attach/detach) ---
+fn rt_spt_attach p ulong v ulong to void
+oh = get rt_spt_head p
+put rt_spt_prev v RT_NONE
+put rt_spt_next v oh
+if ne oh RT_NONE
+put rt_spt_prev ulong oh uint v
+end
+put rt_spt_head p uint v
+end
+
+fn rt_spt_detach v ulong to void
+p = get rt_phub v
+if eq p RT_NONE
+ret
+end
+pv = get rt_spt_prev v
+nx = get rt_spt_next v
+if eq pv RT_NONE
+put rt_spt_head ulong p nx
+else
+put rt_spt_next ulong pv nx
+end
+if ne nx RT_NONE
+put rt_spt_prev ulong nx pv
+end
+put rt_spt_prev v RT_NONE
+put rt_spt_next v RT_NONE
+end
+
+fn rt_spt_build to void
+for i ulong 512
+put rt_spt_head i RT_NONE
+put rt_spt_prev i RT_NONE
+put rt_spt_next i RT_NONE
+put rt_aff_mark i uchar 0
+end
+for v ulong 512
+p = get rt_phub v
+if ne p RT_NONE
+rt_spt_attach ulong p v
+end
+end
+end
+
+note --- Exact Incremental Edge-Delay Re-Routing (affected-subtree Dijkstra) ---
+fn rt_inc_seed_v v ulong to void
+r = ulong get rt_rhead v
+rend = ulong get rt_rhead add v 1
+while lt r rend bound 512
+p = ulong get rt_rsrc r
+if eq get rt_aff_mark p 0
+dp = get rt_dist p
+if ne dp RT_INF
+e = ulong get rt_reid r
+cand = add dp get rt_ew e
+if lt cand get rt_dist v
+put rt_dist v cand
+put rt_ptm v add get rt_ptm p get rt_etime e
+put rt_phub v uint p
+put rt_peid v uint e
+end
+end
+end
+r = add r 1
+end
+dv = get rt_dist v
+if ne dv RT_INF
+rt_hp_push_dec v dv
+end
+end
+
+fn rt_inc_relax to void
+while gt get rt_hp_sz 0 0 bound 512
+u = rt_hp_pop
+du = get rt_dist u
+e = ulong get rt_head u
+eend = ulong get rt_head add u 1
+while lt e eend bound 16
+y = ulong get rt_edst e
+if ne get rt_aff_mark y 0
+cand = add du get rt_ew e
+if lt cand get rt_dist y
+put rt_dist y cand
+put rt_ptm y add get rt_ptm u get rt_etime e
+put rt_phub y uint u
+put rt_peid y uint e
+rt_hp_push_dec y cand
+end
+end
+e = add e 1
+end
+end
+end
+
+note Applies k delayed lanes in rt_delay_eids[0..k) / rt_delay_mins[0..k),
+note repairs ONLY the affected SPT subtree, returns affected hub count.
+fn rt_inc_reroute k ulong to ulong
+for i ulong k bound 512
+e = ulong get rt_delay_eids i
+dm = get rt_delay_mins i
+put rt_etime e add get rt_etime e dm
+put rt_ew e add get rt_ew e mul dm RT_ALPHA_TIME
+end
+acnt = ulong 0
+for i ulong k bound 512
+e = get rt_delay_eids i
+v = ulong get rt_edst ulong e
+if eq get rt_peid v e
+if eq get rt_aff_mark v 0
+put rt_aff_mark v uchar 1
+put rt_aff_list acnt uint v
+acnt = add acnt 1
+end
+end
+end
+if eq acnt 0
+ret ulong 0
+end
+qi = ulong 0
+while lt qi acnt bound 512
+u = ulong get rt_aff_list qi
+qi = add qi 1
+ch = get rt_spt_head u
+while ne ch RT_NONE bound 512
+chu = ulong ch
+if eq get rt_aff_mark chu 0
+put rt_aff_mark chu uchar 1
+put rt_aff_list acnt ch
+acnt = add acnt 1
+end
+ch = get rt_spt_next chu
+end
+end
+for i ulong acnt bound 512
+v = ulong get rt_aff_list i
+rt_spt_detach v
+put rt_dist v RT_INF
+put rt_ptm v ulong 0
+put rt_phub v RT_NONE
+put rt_peid v RT_NONE
+put rt_hp_pos v RT_NONE
+end
+put rt_hp_sz 0 ulong 0
+for i ulong acnt bound 512
+v = ulong get rt_aff_list i
+rt_inc_seed_v v
+end
+rt_inc_relax
+for i ulong acnt bound 512
+v = ulong get rt_aff_list i
+p = get rt_phub v
+if ne p RT_NONE
+rt_spt_attach ulong p v
+end
+put rt_aff_mark v uchar 0
+end
+ret acnt
+end
+
+note --- Exact Integer Tropical (min,+) Algebra ---
+note 1) Dense 32x32 Tier-1 Gateway All-Pairs Tropical Matrix Squaring (M <- M (x) M)
+fn rt_trop_cell_ab row ulong j ulong to ulong
+best = RT_INF
+for k ulong 32
+va = get rt_trop_a add row k
+if ne va RT_INF
+vb = get rt_trop_a add mul k 32 j
+if ne vb RT_INF
+s = add va vb
+if lt s best
+best = s
+end
+end
+end
+end
+ret best
+end
+
+fn rt_trop_cell_ba row ulong j ulong to ulong
+best = RT_INF
+for k ulong 32
+va = get rt_trop_b add row k
+if ne va RT_INF
+vb = get rt_trop_b add mul k 32 j
+if ne vb RT_INF
+s = add va vb
+if lt s best
+best = s
+end
+end
+end
+end
+ret best
+end
+
+fn rt_trop_mul32_ab to void
+for i ulong 32
+row = mul i 32
+for j ulong 32
+put rt_trop_b add row j rt_trop_cell_ab row j
+end
+end
+end
+
+fn rt_trop_mul32_ba to void
+for i ulong 32
+row = mul i 32
+for j ulong 32
+put rt_trop_a add row j rt_trop_cell_ba row j
+end
+end
+end
+
+fn rt_trop_apsp32 to ulong
+for i ulong 1024
+put rt_trop_a i RT_INF
+end
+for i ulong 32
+put rt_trop_a add mul i 32 i ulong 0
+end
+for u ulong 32
+e = ulong get rt_head u
+eend = ulong get rt_head add u 1
+while lt e eend bound 16
+v = ulong get rt_edst e
+if lt v 32
+idx = add mul u 32 v
+w = get rt_ew e
+if lt w get rt_trop_a idx
+put rt_trop_a idx w
+end
+end
+e = add e 1
+end
+end
+note 6 squarings cover paths up to 2^6 = 64 hops and finish cleanly in rt_trop_a
+rt_trop_mul32_ab
+rt_trop_mul32_ba
+rt_trop_mul32_ab
+rt_trop_mul32_ba
+rt_trop_mul32_ab
+rt_trop_mul32_ba
+chk = ulong 0
+for i ulong 1024
+v = get rt_trop_a i
+if ne v RT_INF
+chk = add chk v
+end
+end
+ret chk
+end
+
+note 2) Sparse Tropical (min,+) Bellman-Ford over full 512 hubs, 4096 lanes (independent oracle)
+fn rt_trop_sssp512 src ulong to ulong
+for i ulong 512
+put rt_trop_d i RT_INF
+end
+put rt_trop_d src ulong 0
+iters = ulong 0
+for step ulong 512
+chg = ulong 0
+for u ulong 512
+du = get rt_trop_d u
+if ne du RT_INF
+e = ulong get rt_head u
+eend = ulong get rt_head add u 1
+while lt e eend bound 16
+v = ulong get rt_edst e
+cand = add du get rt_ew e
+if lt cand get rt_trop_d v
+put rt_trop_d v cand
+chg = 1
+end
+e = add e 1
+end
+end
+end
+iters = add step 1
+if eq chg 0
+break
+end
+end
+ret iters
+end
+
+note --- Conservation-Checked Inventory + SHA-256 BoL Chain + 3-of-4 BFT Customs ---
+fn rt_inv_reset to void
+for h ulong 512
+put rt_wh h RT_INIT_STOCK
+end
+put rt_inv_meta 0 mul RT_HUBS RT_INIT_STOCK
+put rt_inv_meta 1 ulong 0
+put rt_inv_meta 2 ulong 0
+put rt_inv_meta 3 ulong 0
+put rt_inv_meta 4 ulong 0
+put rt_inv_meta 5 ulong 0
+put rt_inv_meta 6 ulong 0
+put rt_inv_meta 7 ulong 0
+for c ulong 131072
+put rt_cid_st c uchar 0
+end
+for k ulong 4
+put rt_quar_cnt k ulong 0
+end
+for b ulong 32
+put rt_bol_tip b uchar 0
+end
+end
+
+fn rt_check_conservation to bool
+tot = ulong 0
+for h ulong 512
+tot = add tot get rt_wh h
+end
+tot = add tot get rt_inv_meta 1
+tot = add tot get rt_inv_meta 2
+ret eq tot get rt_inv_meta 0
+end
+
+note 3-of-4 BFT Customs Quorum Evaluator over 4 x 256-bit votes in rt_bft_v[0..16)
+fn rt_bft_eq a ulong b ulong to bool
+oa = mul a 4
+ob = mul b 4
+if ne get rt_bft_v oa get rt_bft_v ob
+ret false
+end
+if ne get rt_bft_v add oa 1 get rt_bft_v add ob 1
+ret false
+end
+if ne get rt_bft_v add oa 2 get rt_bft_v add ob 2
+ret false
+end
+ret eq get rt_bft_v add oa 3 get rt_bft_v add ob 3
+end
+
+fn rt_bft_eval to uint
+note Fast exact 4/4 consensus check (still verifies all 4 x 256-bit votes)
+if rt_bft_eq 0 1
+if rt_bft_eq 0 2
+if rt_bft_eq 0 3
+put rt_bft_res 0 RT_CUST_CLEAR4
+put rt_bft_res 1 uint 0
+put rt_bft_res 2 uint 0
+put rt_bft_res 3 uint 4
+ret RT_CUST_CLEAR4
+end
+end
+end
+best_cnt = uint 0
+best_idx = uint 0
+for i ulong 4
+cnt = uint 0
+for j ulong 4
+if rt_bft_eq i j
+cnt = add cnt 1
+end
+end
+if gt cnt best_cnt
+best_cnt = cnt
+best_idx = uint i
+end
+end
+put rt_bft_res 2 best_idx
+put rt_bft_res 3 best_cnt
+if eq best_cnt 4
+put rt_bft_res 0 RT_CUST_CLEAR4
+put rt_bft_res 1 uint 0
+ret RT_CUST_CLEAR4
+end
+if eq best_cnt 3
+qmask = uint 0
+for i ulong 4
+if not rt_bft_eq i ulong best_idx
+qmask = or qmask shl uint 1 uint i
+put rt_quar_cnt i add get rt_quar_cnt i 1
+end
+end
+put rt_bft_res 0 RT_CUST_CLEAR3
+put rt_bft_res 1 qmask
+ret RT_CUST_CLEAR3
+end
+note f >= 2: fail-closed CUSTOMS_HOLD
+put rt_bft_res 0 RT_CUST_HOLD
+put rt_bft_res 1 uint 15
+ret RT_CUST_HOLD
+end
+
+note Populate 4 inspector votes from current tip + shipment tuple and fault_mode:
+note fault_mode: 0 = 4/4 honest, 1..4 = 3/4 with rogue inspector (fault_mode-1),
+note             5 = 2/4 split (inspectors 2 & 3 spoofed with distinct faults)
+fn rt_bft_prepare cid ulong src ulong dst ulong units ulong fmode ulong to void
+b0 = xor add cid mul src ulong 0x9e3779b97f4a7c15 ulong get rt_bol_tip 0
+b1 = xor add dst mul units ulong 0xbf58476d1ce4e5b9 ulong get rt_bol_tip 8
+b2 = xor add mul cid 17 dst ulong get rt_bol_tip 16
+b3 = xor add mul src 31 units ulong get rt_bol_tip 24
+for i ulong 4
+o = mul i 4
+put rt_bft_v o b0
+put rt_bft_v add o 1 b1
+put rt_bft_v add o 2 b2
+put rt_bft_v add o 3 b3
+end
+if gt fmode 0
+if le fmode 4
+rog = sub fmode 1
+o = mul rog 4
+put rt_bft_v o xor get rt_bft_v o ulong 1
+else
+note f=2 Byzantine fault: 2 inspectors diverge (2/4 -> fail-closed HOLD)
+put rt_bft_v 8 xor get rt_bft_v 8 ulong 2
+put rt_bft_v 12 xor get rt_bft_v 12 ulong 4
+end
+end
+end
+
+note Pack 80-byte canonical BoL frame into rt_bol_buf and chain SHA-256 into rt_bol_tip
+fn rt_bol_append cid ulong src ulong dst ulong units ulong rw ulong ccode uint to void
+for b ulong 32
+put rt_bol_buf b get rt_bol_tip b
+end
+rt_put_u64le 32 cid
+rt_put_u32le 40 uint src
+rt_put_u32le 44 uint dst
+rt_put_u64le 48 units
+rt_put_u64le 56 rw
+rtm = get rt_apsp_t add mul src 512 dst
+rt_put_u32le 64 rtm
+rt_put_u32le 68 ccode
+seq = get rt_inv_meta 3
+rt_put_u64le 72 seq
+rt_hash_bol80
+for b ulong 32
+put rt_bol_tip b get sh_dig b
+end
+put rt_inv_meta 3 add seq 1
+end
+
+note Execute a conservation-checked shipment + 3-of-4 BFT customs + SHA-256 BoL chain
+fn rt_ship_exec cid ulong src ulong dst ulong units ulong fmode ulong to uint
+if ge cid RT_MAX_CID
+put rt_inv_meta 7 add get rt_inv_meta 7 1
+ret RT_ERR_DUP_CID
+end
+if ge src RT_HUBS
+put rt_inv_meta 7 add get rt_inv_meta 7 1
+ret RT_ERR_BAD_HUB
+end
+if ge dst RT_HUBS
+put rt_inv_meta 7 add get rt_inv_meta 7 1
+ret RT_ERR_BAD_HUB
+end
+if eq units 0
+put rt_inv_meta 7 add get rt_inv_meta 7 1
+ret RT_ERR_ZERO_UNITS
+end
+if ne get rt_cid_st cid 0
+put rt_inv_meta 7 add get rt_inv_meta 7 1
+ret RT_ERR_DUP_CID
+end
+avail = get rt_wh src
+if gt units avail
+put rt_inv_meta 7 add get rt_inv_meta 7 1
+ret RT_ERR_LOW_STOCK
+end
+note Step 1: Atomic dispatch (conservation preserved: -units from src, +units to in_transit)
+put rt_wh src sub avail units
+put rt_inv_meta 1 add get rt_inv_meta 1 units
+put rt_cid_st cid uchar 1
+note Step 2: 3-of-4 BFT Multi-Carrier Customs Quorum
+rt_bft_prepare cid src dst units fmode
+dec = rt_bft_eval
+note Step 3: Settle inventory strictly according to BFT clearance verdict
+put rt_inv_meta 1 sub get rt_inv_meta 1 units
+if eq dec RT_CUST_HOLD
+put rt_inv_meta 2 add get rt_inv_meta 2 units
+put rt_cid_st cid uchar 3
+put rt_inv_meta 6 add get rt_inv_meta 6 1
+else
+put rt_wh dst add get rt_wh dst units
+put rt_cid_st cid uchar 2
+if eq dec RT_CUST_CLEAR4
+put rt_inv_meta 4 add get rt_inv_meta 4 1
+else
+put rt_inv_meta 5 add get rt_inv_meta 5 1
+end
+end
+note Step 4: Append counterfeit-proof FIPS 180-4 SHA-256 Bill-of-Lading record
+rw = get rt_apsp_w add mul src 512 dst
+rt_bol_append cid src dst units rw dec
+ret RT_OK
+end
+
+note --- Formatting & stdout print helpers ---
+fn rt_put_nl to void
+put rt_obuf 0 uchar 10
+k = write 1 rt_obuf 0 1
+if lt k 0
+exit 2
+end
+end
+
+fn rt_put_sp to void
+put rt_obuf 0 uchar 32
+k = write 1 rt_obuf 0 1
+if lt k 0
+exit 2
+end
+end
+
+fn rt_put_u64 v ulong to void
+if eq v 0
+put rt_obuf 0 uchar 48
+k = write 1 rt_obuf 0 1
+if lt k 0
+exit 2
+end
+ret
+end
+x = v
+n = ulong 0
+while gt x 0 bound 24
+d = rem x 10
+put rt_obuf sub 31 n uchar add d 48
+x = div x 10
+n = add n 1
+end
+k = write 1 rt_obuf sub 32 n n
+if lt k 0
+exit 2
+end
+end
+
+fn rt_put_hex_dig to void
+for i ulong 32
+b = uint get sh_dig i
+put rt_obuf mul i 2 sh_hexd shr b 4
+put rt_obuf add mul i 2 1 sh_hexd and b 15
+end
+k = write 1 rt_obuf 0 64
+if lt k 0
+exit 2
+end
+end
+
+fn rt_put_hex_tip to void
+for i ulong 32
+b = uint get rt_bol_tip i
+put rt_obuf mul i 2 sh_hexd shr b 4
+put rt_obuf add mul i 2 1 sh_hexd and b 15
+end
+k = write 1 rt_obuf 0 64
+if lt k 0
+exit 2
+end
+end
