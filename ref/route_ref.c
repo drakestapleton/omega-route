@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: MIT */
 /* ref/route_ref.c: C11 reference engine for omega-route (Market #10)
  * Compiled with: gcc -O3 -mcpu=native -Wall -Wextra ref/route_ref.c -o route_ref_c
  * Must match pure seeded OM-2 omega-route bit-for-bit on every checksum and SHA-256 BoL root.

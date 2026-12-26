@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/route_gate.om: Pure seeded OM-2 positive & negative/refusal verification gate
 note Proves:
 note   G1: FIPS 180-4 SHA-256 NIST KAT + rt_hash_bol80 == sh_all(80) bit-exact parity

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 # ref/route_ref.py: Python 3 baseline (heapq Dijkstra + dict inventory + hashlib SHA-256)
 # Must produce bit-exact parity with pure seeded OM-2 omega-route and C gcc -O3 reference.
 

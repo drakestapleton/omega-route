@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/route_bench.om: Head-to-head benchmark entry for omega-route (Market #10)
 note Workload 1: 10,000 full multi-hub Dijkstra route optimizations (512 hubs, 4096 lanes)
 note             + Tropical (min,+) 32x32 Tier-1 gateway APSP matrix squaring

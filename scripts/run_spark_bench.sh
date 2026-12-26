@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 # scripts/run_spark_bench.sh: Build, verify (including negative controls), and run
 # 5 paired interleaved trials on DGX Spark Cortex-X925 CPU 19 (taskset -c 19).
 set -euo pipefail

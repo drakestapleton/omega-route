@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 # scripts/parse_results.py: Verify 100% 3-way bit-exact parity across all paired trials
 # and emit docs/evidence/results.json + summary table.
 

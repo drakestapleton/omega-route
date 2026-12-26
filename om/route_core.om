@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/route_core.om: Pure seeded OM-2 core engine for omega-route (Market #10)
 note Exact Integer Tropical (min,+) + Binary-Heap Dijkstra + Incremental Delay Re-Routing
 note + Conservation-Checked Multi-Warehouse Inventory + FIPS 180-4 SHA-256 BoL Chain
